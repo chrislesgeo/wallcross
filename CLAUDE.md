@@ -149,7 +149,7 @@ There is no public data that links bank email, wall-crossings and tips, so we bu
 
 **Dataset credibility plan** (decided 2026-12-02: cheapest credible option). Fully synthetic bank, plus:
 
-- **Fit on one corpus, validate on another.** Background timing is fitted to Enron; the realism gates also compare against SNAP email-Eu-core-temporal (a whole ~1,000-person institution, free), which is never used for fitting. Only aggregate fitted statistics are committed (`configs/fits/`); raw corpora stay in `data/raw/`.
+- **Fit on one corpus, validate on two others.** Background timing is fitted to Enron only. The realism gates compare against SNAP email-Eu-core-temporal (held out, used during development; every look is logged in `docs/heldout_looks.md`) and, once, at sign-off, the KONECT manufacturing-company emails (**sealed**: opened only by `python -m wallcross.eval.realism --final`). Development checks use `--no-heldout`. Only aggregate fitted statistics are committed (`configs/fits/`); raw corpora stay in `data/raw/`.
 - **The generator is not the detector's model.** Bursty self-exciting background (not Poisson counts), workload drop that varies by seniority (strains B5), and `tippers.effect_form: burst` as an alternative to the clean rate × ρ multiplier. Report results under both.
 - **Adversarial null ladder** (Milestone 3). Exp 4 is reported at several look-alike difficulty levels, including look-alikes timed with sector deal activity, not at one easy setting.
 - **Sealed test seeds.** Dev seeds 1–999, test seeds 1000+. Experiments refuse test seeds until `docs/preregistration.md` records a frozen commit.

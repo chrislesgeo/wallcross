@@ -1,7 +1,9 @@
 """Realism gates (CLAUDE.md §4).
 
-Gate 1: degree and within-pair inter-email-time distributions vs Enron (the FITTING corpus)
-        and SNAP email-Eu-core-temporal (HELD OUT, never used for fitting). KS statistics
+Gate 1: degree and within-pair inter-email-time distributions vs Enron (the FITTING corpus),
+        SNAP email-Eu-core-temporal (HELD OUT, never used for fitting) and, with --final
+        only, the SEALED KONECT manufacturing-company corpus. Held-out looks are logged
+        to docs/heldout_looks.md. KS statistics
         on log scale; degrees are divided by their median first, so the test compares
         shape, not the size of the institution.
 Gate 2: deals per private-side banker per year, and deals tipped per tipper.
@@ -26,10 +28,12 @@ from wallcross.sim.reference import (
     enron_mailbox_owners,
     load_enron,
     load_eucore,
+    load_manufacturing,
     pair_gaps,
 )
 
 YEAR_S = 365 * 86400
+LOOKS_LOG = Path("docs/heldout_looks.md")
 
 
 def one_year_degree(edges: pd.DataFrame, nodes: set | None = None) -> np.ndarray:
@@ -62,21 +66,44 @@ def sim_internal_edges(run: Path) -> pd.DataFrame:
     return e[["sender", "recipient", "ts"]]
 
 
-def reference_samples() -> dict[str, dict[str, np.ndarray]]:
+def reference_samples(
+    heldout: bool = True, final: bool = False
+) -> dict[str, dict[str, np.ndarray]]:
+    """Reference distributions. Enron always; Eu-core if ``heldout``; the sealed
+    manufacturing corpus only if ``final``."""
     enron = load_enron()
     owners = set(enron_mailbox_owners(enron).to_numpy())
     internal = enron_internal(enron)
     # One busy year of Enron (2001), matching the one-year window used for the sim.
     y0 = pd.Timestamp("2001-01-01", tz="UTC").timestamp()
     enron_year = internal[(internal["ts"] >= y0) & (internal["ts"] < y0 + YEAR_S)]
-    eu = load_eucore()
-    return {
+    refs = {
         "enron": {
             "degree": one_year_degree(enron_year, owners),
             "gaps": pair_gaps(internal.drop_duplicates(["msg", "sender", "recipient"])),
-        },
-        "eucore": {"degree": one_year_degree(eu), "gaps": pair_gaps(eu)},
+        }
     }
+    if heldout:
+        eu = load_eucore()
+        refs["eucore"] = {"degree": one_year_degree(eu), "gaps": pair_gaps(eu)}
+    if final:
+        mf = load_manufacturing()
+        refs["manufacturing"] = {"degree": one_year_degree(mf), "gaps": pair_gaps(mf)}
+    return refs
+
+
+def log_look(corpora: list[str], run: Path, result: dict, path: Path = LOOKS_LOG) -> None:
+    """Append one line per held-out look to a committed log, so looks can be counted.
+
+    The log file is created (with its header) by hand; see docs/heldout_looks.md.
+    """
+    commit = json.loads((run / "manifest.json").read_text(encoding="utf-8")).get("git_commit")
+    now = pd.Timestamp.now(tz="UTC").strftime("%Y-%m-%d %H:%M")
+    with path.open("a", encoding="utf-8") as f:
+        for c in corpora:
+            r = result[c]
+            row = [now, c, run.name, (commit or "-")[:8], r["ks_degree_shape"], r["ks_log_gap"]]
+            f.write("| " + " | ".join(str(x) for x in row) + " |\n")
 
 
 def gate1(sim_edges: pd.DataFrame, refs: dict[str, dict[str, np.ndarray]], ks_max: float) -> dict:
@@ -154,11 +181,23 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description="Realism gates for one simulated run.")
     p.add_argument("--run", required=True)
     p.add_argument("--out", default="results/realism")
+    p.add_argument(
+        "--no-heldout", action="store_true", help="compare with Enron only (development; no look)"
+    )
+    p.add_argument(
+        "--final", action="store_true", help="also open the SEALED manufacturing corpus (logged)"
+    )
     args = p.parse_args(argv)
     run = Path(args.run)
     cfg = json.loads((run / "manifest.json").read_text(encoding="utf-8"))["config"]
-    g1 = gate1(sim_internal_edges(run), reference_samples(), cfg["realism"]["ks_max"])
+    refs = reference_samples(heldout=not args.no_heldout, final=args.final)
+    g1 = gate1(sim_internal_edges(run), refs, cfg["realism"]["ks_max"])
     samples = g1.pop("_samples")
+    looked = [c for c in ("eucore", "manufacturing") if c in refs]
+    if looked:
+        log_look(looked, run, g1)
+    if args.no_heldout:
+        g1["note"] = "Enron only (development check); held-out corpora not compared"
     report = {
         "gate1": g1,
         "gate2": gate2(run, cfg),

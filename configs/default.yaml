@@ -17,7 +17,7 @@ org:
     above: {control_room: 0.15, credit_committee: 0.25, it: 0.6}
   sectors: [tmt, healthcare, energy, industrials, fig, consumer]
   seniority_shares: {analyst: 0.35, associate: 0.3, vp: 0.2, md: 0.15}
-  work_degree_median: 30                # median work ties per person (scale; shape from Enron fit)
+  work_degree_median: auto              # auto: Enron volume / Enron mean pair rate; or a number
   tie_mixing: {same_desk: 0.5, same_side: 0.3, anywhere: 0.2}
   same_sector_boost: 3.0                # private/public staff prefer same-sector colleagues
   contacts_per_person: [5, 40]          # personal outside contacts, uniform range
@@ -27,7 +27,7 @@ org:
   personal_on_work_email_share: 0.3     # B4: sweep toward 0 in Exp 1
 
 background:
-  rate_scale: 1.0                       # x Enron owners' median daily internal volume (work ties)
+  rate_scale: 1.0                       # multiplies Enron-fitted work-pair rates
   reply_prob: 0.6                       # an offspring message flips the sender (a reply)
   monthly_profile: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.95, 0.8, 1.0, 1.0, 1.0, 0.75]
   cc_kind_probs: {cc: 0.7, to: 0.28, bcc: 0.02}   # kind of extra recipients after the first

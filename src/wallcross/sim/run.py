@@ -89,10 +89,16 @@ def build_streams(
     return streams, personal
 
 
-def simulate_run(cfg: dict[str, Any], seed: int) -> dict[str, pd.DataFrame]:
-    """Run the simulator; return {table name: frame}, truth tables prefixed 'truth/'."""
+def simulate_run(
+    cfg: dict[str, Any], seed: int, fit: dict[str, Any] | None = None
+) -> dict[str, pd.DataFrame]:
+    """Run the simulator; return {table name: frame}, truth tables prefixed 'truth/'.
+
+    ``fit`` overrides ``sim.fit_file`` (used by the episode fit, which simulates
+    candidate settings before the fit file exists)."""
     rng = np.random.default_rng(seed)
-    fit = json.loads(Path(cfg["sim"]["fit_file"]).read_text(encoding="utf-8"))
+    if fit is None:
+        fit = json.loads(Path(cfg["sim"]["fit_file"]).read_text(encoding="utf-8"))
     horizon = float(cfg["sim"]["days"])
 
     org = make_org(cfg, fit, rng)

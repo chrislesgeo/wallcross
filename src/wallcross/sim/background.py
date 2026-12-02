@@ -95,7 +95,7 @@ def active_intervals(
     Returns (stream, start, end, boost) arrays.
     """
     S = len(streams)
-    epi = (streams.kind == K_WORK) if episodes else np.zeros(S, bool)
+    epi = (streams.kind == K_WORK) if episodes and episodes.get("on_days") else np.zeros(S, bool)
     plain = np.flatnonzero(~epi & (streams.t1 > streams.t0))
     out_sid, out_t0, out_t1 = [plain], [streams.t0[plain]], [streams.t1[plain]]
     out_boost = [np.ones(len(plain))]

@@ -226,8 +226,8 @@
   "converged": true
  },
  "episodes": {
-  "on_days": 90,
-  "duty": 0.1,
-  "ks_log_gap_enron": 0.0329
+  "on_days": 7,
+  "duty": 0.03,
+  "ks_log_gap_enron": 0.0694
  }
 }

@@ -48,6 +48,33 @@ def make_people(cfg: dict[str, Any], rng: np.random.Generator) -> pd.DataFrame:
     )
 
 
+MAX_DEGREE_SHARE = 0.5  # nobody has work ties with more than half the bank
+Z99 = 2.326  # 99th percentile of the standard normal
+
+
+def work_degree_median(cfg: dict[str, Any], fit: dict[str, Any]) -> tuple[float, float]:
+    """Median work ties per person, and a multiplier on Enron's fitted pair rates.
+
+    ``auto`` meets two Enron targets in priority order:
+    1. degree SHAPE: the median is capped so the Enron-shaped lognormal degree tail
+       (99th percentile) fits inside the bank without truncation;
+    2. VOLUME: the median person's expected volume (degree x mean pair rate) equals Enron
+       mailbox owners' median daily internal volume. Volume the capped degree cannot carry
+       comes from a uniform multiplier on pair rates.
+    A numeric ``work_degree_median`` uses fitted rates unchanged. ``rate_scale`` multiplies
+    on top in both cases.
+    """
+    o = cfg["org"]
+    if o["work_degree_median"] != "auto":
+        return float(o["work_degree_median"]), 1.0
+    pr = fit["pair_rate"]
+    mean_rate = float(np.exp(pr["mu"] + pr["sigma"] ** 2 / 2))
+    d_volume = fit["owner_daily_volume"] / mean_rate
+    d_max = MAX_DEGREE_SHARE * o["headcount"] / np.exp(Z99 * fit["degree"]["sigma"])
+    d = min(d_volume, d_max)
+    return float(d), float(d_volume / d)
+
+
 def make_ties(
     cfg: dict[str, Any], fit: dict[str, Any], people: pd.DataFrame, rng: np.random.Generator
 ) -> pd.DataFrame:
@@ -55,8 +82,9 @@ def make_ties(
     o = cfg["org"]
     n = len(people)
     sigma = float(fit["degree"]["sigma"])
-    k = rng.lognormal(np.log(o["work_degree_median"]), sigma, size=n)
-    k = np.clip(np.round(k), 2, n // 4).astype(int)
+    d_median, rate_mult = work_degree_median(cfg, fit)
+    k = rng.lognormal(np.log(d_median), sigma, size=n)
+    k = np.clip(np.round(k), 2, int(MAX_DEGREE_SHARE * n)).astype(int)
     desk = people["desk"].to_numpy()
     side = people["side"].to_numpy()
     sector = people["sector"].to_numpy()
@@ -71,7 +99,10 @@ def make_ties(
         counts = rng.multinomial(n_new, cat_p)
         same_sector = (sector == sector[i]) & (sector[i] is not None)
         base_w = k * np.where(same_sector, o["same_sector_boost"], 1.0)
+        carry = 0  # picks a small pool could not supply spill over to the next category
         for cat, c in zip(cats, counts, strict=True):
+            c = int(c) + carry
+            carry = 0
             if c == 0:
                 continue
             if cat == "same_desk":
@@ -83,19 +114,17 @@ def make_ties(
             pool[i] = False
             cand = idx[pool]
             if len(cand) == 0:
+                carry = c
                 continue
             w = base_w[cand]
             pick = rng.choice(cand, size=min(c, len(cand)), replace=False, p=w / w.sum())
+            carry = c - len(pick)
             for j in pick:
                 edges.add((min(i, int(j)), max(i, int(j))))
     arr = np.array(sorted(edges), dtype=int)
     pr = fit["pair_rate"]
     rate = rng.lognormal(pr["mu"], pr["sigma"], size=len(arr))
-    # Calibrate volume: the median person's summed tie rate equals the Enron mailbox
-    # owners' median daily internal volume (times rate_scale). Pair rates keep their
-    # fitted lognormal shape.
-    per_person = np.bincount(arr.ravel(), weights=np.repeat(rate, 2), minlength=n)
-    rate *= fit["owner_daily_volume"] / np.median(per_person) * cfg["background"]["rate_scale"]
+    rate *= rate_mult * cfg["background"]["rate_scale"]
     persons = people["person"].to_numpy()
     return pd.DataFrame({"a": persons[arr[:, 0]], "b": persons[arr[:, 1]], "rate": rate})
 

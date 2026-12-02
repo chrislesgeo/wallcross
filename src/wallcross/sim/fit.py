@@ -26,7 +26,6 @@ import numpy as np
 import pandas as pd
 from scipy import optimize, stats
 
-from wallcross.sim import background as bg
 from wallcross.sim.reference import enron_internal, enron_mailbox_owners, load_enron, pair_gaps
 
 OUT = Path("configs/fits/enron_background.json")
@@ -178,60 +177,52 @@ def owner_daily_volume(internal: pd.DataFrame, owners: set[str], min_days: float
     return round(float(vol.median()), 3)
 
 
-def _sim_gaps(ev: pd.DataFrame, max_pairs: int, seed: int) -> np.ndarray:
-    """Within-stream gaps (seconds) from simulated events, sampled like ``pair_gaps``."""
-    ev = ev.sort_values(["stream", "t"], kind="stable")
-    sizes = ev.groupby("stream").size()
-    keep = sizes[sizes >= 2].index.to_numpy()
-    if len(keep) > max_pairs:
-        keep = np.sort(np.random.default_rng(seed).choice(keep, max_pairs, replace=False))
-    ev = ev[ev["stream"].isin(keep)]
-    gaps = ev.groupby("stream")["t"].diff().dropna().to_numpy() * DAY
-    return gaps[gaps > 0]
-
-
 def fit_episodes(
     internal: pd.DataFrame,
     fit: dict,
-    on_grid: tuple[float, ...] = (2, 7, 14, 30, 60, 90, 180),
-    duty_grid: tuple[float, ...] = (0.03, 0.05, 0.1, 0.15, 0.2, 0.3, 1.0),
-    n_pairs: int = 4000,
+    on_grid: tuple[float, ...] = (7, 14, 30, 60, 90, 180),
+    duty_grid: tuple[float, ...] = (0.005, 0.01, 0.02, 0.03, 0.05, 0.1, 1.0),
+    headcount: int = 1000,
     seed: int = 0,
 ) -> dict[str, object]:
-    """Simulation-based grid fit of pair activity episodes to Enron's within-pair gaps.
+    """Simulation-based grid fit of work-tie activity episodes to Enron's within-pair gaps.
 
-    Simulates pairs with the fitted rate distribution, hour-of-week profile and Hawkes
-    kernels, for each (mean active-episode length, duty cycle), and keeps the setting with
-    the smallest KS distance on log gaps. duty = 1 means no episodes.
+    Each candidate (mean active-episode length, duty cycle) is run through the FULL
+    simulator (ties, volume, recipients, cc's; no deals or tippers) over Enron's span,
+    and scored by KS distance between the staff-to-staff log gaps and Enron's. The fit
+    therefore matches what the realism gate measures. duty = 1 means no episodes.
+    Only Enron is used.
     """
+    from wallcross.config import deep_merge, load_config
+    from wallcross.sim.run import simulate_run
+
     target = np.log(pair_gaps(internal.drop_duplicates(["msg", "sender", "recipient"])))
-    days = float(fit["span_days"])
-    rates = np.random.default_rng(seed).lognormal(
-        fit["pair_rate"]["mu"], fit["pair_rate"]["sigma"], n_pairs
+    base = deep_merge(
+        load_config("configs/default.yaml"),
+        {
+            "sim": {"days": int(fit["span_days"])},
+            "org": {"headcount": headcount},
+            "deals": {"per_year": 0},
+            "tippers": {"share_of_insiders": 0.0},
+        },
     )
-    ar = np.arange(n_pairs)
-    streams = bg.Streams(
-        a=ar, b=ar + n_pairs, rate=rates, t0=np.zeros(n_pairs), t1=np.full(n_pairs, days),
-        kind=np.full(n_pairs, bg.K_WORK), deal=np.full(n_pairs, -1),
-    )  # fmt: skip
-    profile = bg.Profile(fit["how_profile"], [1.0] * 12, "1999-01-04", int(days))
-    no_wl = pd.DataFrame(columns=["pidx", "start", "end", "factor"])
-    no_tips = pd.DataFrame(columns=["stream", "start", "end", "rho", "form", "clusters"])
     results = []
     for on in on_grid:
         for duty in duty_grid:
             if duty == 1.0 and on != on_grid[0]:
                 continue
-            epi = None if duty == 1.0 else {"on_days": on, "duty": duty}
-            ev = bg.simulate(
-                streams, profile, no_wl, no_tips, fit["hawkes"], 1.0, 0.5, days,
-                np.random.default_rng(seed), epi,
-            )  # fmt: skip
-            k = float(stats.ks_2samp(np.log(_sim_gaps(ev, 5000, seed)), target).statistic)
-            results.append((k, on, duty))
+            trial = dict(fit, episodes=None if duty == 1.0 else {"on_days": on, "duty": duty})
+            t = simulate_run(base, seed, fit=trial)
+            staff = set(t["people"]["person"])
+            e = t["email_recipients"].merge(t["emails"], on="email_id")
+            e = e[e["sender"].isin(staff) & e["recipient"].isin(staff)]
+            k = float(stats.ks_2samp(np.log(pair_gaps(e)), target).statistic)
+            results.append((round(k, 4), on, duty))
+            print(f"  on_days={on:<4} duty={duty:<5} KS={k:.4f}", flush=True)
     k, on, duty = min(results)
-    print("episode grid (ks, on_days, duty), best 5:", sorted(results)[:5])
-    return {"on_days": on, "duty": duty, "ks_log_gap_enron": round(k, 4)}
+    if duty == 1.0:
+        return {"on_days": None, "duty": 1.0, "ks_log_gap_enron": k}
+    return {"on_days": on, "duty": duty, "ks_log_gap_enron": k}
 
 
 def main() -> int:

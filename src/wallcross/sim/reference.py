@@ -2,6 +2,8 @@
 
 - Enron (CMU, 2015-05-07 release): used to FIT background email timing.
 - SNAP email-Eu-core-temporal: HELD OUT, used only by the realism gates.
+- KONECT manufacturing-company emails (Michalski et al. 2011): SEALED final check. Used
+  only by ``python -m wallcross.eval.realism --final``; every look is logged.
 
 Raw files live in ``data/raw/`` (gitignored). Only aggregate fitted statistics
 are ever committed. Download with::
@@ -29,6 +31,8 @@ EUCORE_URL = "https://snap.stanford.edu/data/email-Eu-core-temporal.txt.gz"
 ENRON_TAR = RAW / "enron_mail_20150507.tar.gz"
 EUCORE_TXT = RAW / "email-Eu-core-temporal.txt.gz"
 ENRON_EDGES = RAW / "enron_edges.parquet"
+MANUF_URL = "http://konect.cc/files/download.tsv.radoslaw_email.tar.bz2"
+MANUF_TAR = RAW / "radoslaw_email.tar.bz2"
 
 # Enron headers contain many bogus dates; keep the period the corpus actually covers.
 ENRON_START = pd.Timestamp("1999-01-01", tz="UTC").timestamp()
@@ -37,7 +41,7 @@ ENRON_END = pd.Timestamp("2002-07-01", tz="UTC").timestamp()
 
 def fetch(raw: Path = RAW) -> None:
     raw.mkdir(parents=True, exist_ok=True)
-    for url, dest in ((EUCORE_URL, EUCORE_TXT), (ENRON_URL, ENRON_TAR)):
+    for url, dest in ((EUCORE_URL, EUCORE_TXT), (ENRON_URL, ENRON_TAR), (MANUF_URL, MANUF_TAR)):
         if not dest.exists():
             print(f"downloading {url}")
             urllib.request.urlretrieve(url, dest)
@@ -135,6 +139,16 @@ def load_eucore(path: Path = EUCORE_TXT) -> pd.DataFrame:
     with gzip.open(path, "rt") as f:
         arr = np.loadtxt(f, dtype=np.int64)
     df = pd.DataFrame(arr, columns=["sender", "recipient", "ts"])
+    return df[df["sender"] != df["recipient"]].reset_index(drop=True)
+
+
+def load_manufacturing(path: Path = MANUF_TAR) -> pd.DataFrame:
+    """KONECT radoslaw_email: columns sender, recipient, ts (Unix seconds). SEALED."""
+    with tarfile.open(path, "r:bz2") as tar:
+        f = tar.extractfile("radoslaw_email/out.radoslaw_email_email")
+        assert f is not None
+        arr = np.loadtxt(f, comments="%", dtype=np.int64)
+    df = pd.DataFrame({"sender": arr[:, 0], "recipient": arr[:, 1], "ts": arr[:, 3]})
     return df[df["sender"] != df["recipient"]].reset_index(drop=True)
 
 
