@@ -1,0 +1,143 @@
+"""Simulated bank: staff, work ties and personal outside contacts."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+SENIORITY = ["analyst", "associate", "vp", "md"]
+CONTACT_TYPES = ["family", "friend", "business"]
+
+
+@dataclass
+class Org:
+    people: pd.DataFrame  # person, side, desk, sector, seniority
+    ties: pd.DataFrame  # a, b, rate (total messages/day, before workload)
+    contacts: pd.DataFrame  # owner, contact, ctype, finance, sector, domain, rate
+
+
+def _choice_from_shares(rng: np.random.Generator, shares: dict[str, float], n: int) -> np.ndarray:
+    keys = list(shares)
+    p = np.array([shares[k] for k in keys], dtype=float)
+    return np.array(keys)[rng.choice(len(keys), size=n, p=p / p.sum())]
+
+
+def make_people(cfg: dict[str, Any], rng: np.random.Generator) -> pd.DataFrame:
+    o = cfg["org"]
+    n = int(o["headcount"])
+    side = _choice_from_shares(rng, o["side_shares"], n)
+    desk = np.empty(n, dtype=object)
+    for s, shares in o["desks"].items():
+        m = side == s
+        desk[m] = _choice_from_shares(rng, shares, int(m.sum()))
+    sectors = np.array(o["sectors"])
+    sector = sectors[rng.integers(len(sectors), size=n)].astype(object)
+    sector[side == "above"] = None
+    seniority = _choice_from_shares(rng, o["seniority_shares"], n)
+    return pd.DataFrame(
+        {
+            "person": [f"s{i:04d}" for i in range(n)],
+            "side": side,
+            "desk": desk,
+            "sector": sector,
+            "seniority": seniority,
+        }
+    )
+
+
+def make_ties(
+    cfg: dict[str, Any], fit: dict[str, Any], people: pd.DataFrame, rng: np.random.Generator
+) -> pd.DataFrame:
+    """Undirected work ties: heavy-tailed degrees, desk/side/sector homophily."""
+    o = cfg["org"]
+    n = len(people)
+    sigma = float(fit["degree"]["sigma"])
+    k = rng.lognormal(np.log(o["work_degree_median"]), sigma, size=n)
+    k = np.clip(np.round(k), 2, n // 4).astype(int)
+    desk = people["desk"].to_numpy()
+    side = people["side"].to_numpy()
+    sector = people["sector"].to_numpy()
+    mix = o["tie_mixing"]
+    cats = list(mix)
+    cat_p = np.array([mix[c] for c in cats], dtype=float)
+    cat_p /= cat_p.sum()
+    edges: set[tuple[int, int]] = set()
+    idx = np.arange(n)
+    for i in range(n):
+        n_new = max(1, k[i] // 2)  # each tie has two ends
+        counts = rng.multinomial(n_new, cat_p)
+        same_sector = (sector == sector[i]) & (sector[i] is not None)
+        base_w = k * np.where(same_sector, o["same_sector_boost"], 1.0)
+        for cat, c in zip(cats, counts, strict=True):
+            if c == 0:
+                continue
+            if cat == "same_desk":
+                pool = desk == desk[i]
+            elif cat == "same_side":
+                pool = side == side[i]
+            else:
+                pool = np.ones(n, dtype=bool)
+            pool[i] = False
+            cand = idx[pool]
+            if len(cand) == 0:
+                continue
+            w = base_w[cand]
+            pick = rng.choice(cand, size=min(c, len(cand)), replace=False, p=w / w.sum())
+            for j in pick:
+                edges.add((min(i, int(j)), max(i, int(j))))
+    arr = np.array(sorted(edges), dtype=int)
+    pr = fit["pair_rate"]
+    rate = rng.lognormal(pr["mu"], pr["sigma"], size=len(arr))
+    # Calibrate volume: the median person's summed tie rate equals the Enron mailbox
+    # owners' median daily internal volume (times rate_scale). Pair rates keep their
+    # fitted lognormal shape.
+    per_person = np.bincount(arr.ravel(), weights=np.repeat(rate, 2), minlength=n)
+    rate *= fit["owner_daily_volume"] / np.median(per_person) * cfg["background"]["rate_scale"]
+    persons = people["person"].to_numpy()
+    return pd.DataFrame({"a": persons[arr[:, 0]], "b": persons[arr[:, 1]], "rate": rate})
+
+
+def make_contacts(
+    cfg: dict[str, Any], people: pd.DataFrame, rng: np.random.Generator
+) -> pd.DataFrame:
+    """Personal outside contacts. Types follow the Ahern (2017) tippee mix, normalised,
+    so a uniform draw of tippees from contacts reproduces that mix."""
+    o = cfg["org"]
+    lo, hi = o["contacts_per_person"]
+    n_c = rng.integers(lo, hi + 1, size=len(people))
+    owner = np.repeat(people["person"].to_numpy(), n_c)
+    owner_sector = np.repeat(people["sector"].to_numpy(), n_c)
+    total = int(n_c.sum())
+    mix = cfg["tippers"]["tippee_mix"]
+    ctype = _choice_from_shares(rng, {t: mix[t] for t in CONTACT_TYPES}, total)
+    p_fin = np.select(
+        [ctype == "business", ctype == "friend"], [1.0, o["finance_contact_share"]], 0.05
+    )
+    finance = rng.random(total) < p_fin
+    sectors = np.array(o["sectors"])
+    rand_sector = sectors[rng.integers(len(sectors), size=total)]
+    keep_own = (rng.random(total) < o["same_sector_finance_share"]) & pd.notna(owner_sector)
+    sector = np.where(finance, np.where(keep_own, owner_sector, rand_sector), None)
+    rate = rng.lognormal(np.log(o["personal_rate_median"]), 1.0, size=total)
+    rate *= o["personal_on_work_email_share"]
+    return pd.DataFrame(
+        {
+            "owner": owner,
+            "contact": [f"x{i:05d}" for i in range(total)],
+            "ctype": ctype,
+            "finance": finance,
+            "sector": sector,
+            "domain": np.where(finance, "finance", "webmail"),
+            "rate": rate,
+        }
+    )
+
+
+def make_org(cfg: dict[str, Any], fit: dict[str, Any], rng: np.random.Generator) -> Org:
+    people = make_people(cfg, rng)
+    ties = make_ties(cfg, fit, people, rng)
+    contacts = make_contacts(cfg, people, rng)
+    return Org(people=people, ties=ties, contacts=contacts)

@@ -1,0 +1,100 @@
+# Default simulator + detector configuration.
+# Every run = this config (optionally overlaid by a scenario) + a seed.
+# Every range here is a starting value to sweep, not a fact (CLAUDE.md §4).
+# Assumption IDs (A2, B4, ...) refer to CLAUDE.md §2.
+
+sim:
+  start: "2024-01-01"                   # a Monday; synthetic calendar
+  days: 1095                            # 3 years, so serial tippers reach several deals
+  fit_file: configs/fits/enron_background.json
+
+org:
+  headcount: 1500                       # D3: sweep 1000-2000
+  side_shares: {private: 0.25, public: 0.6, above: 0.15}
+  desks:
+    private: {mna: 0.4, ecm: 0.2, dcm: 0.2, levfin: 0.2}
+    public: {sales: 0.4, trading: 0.4, research: 0.2}
+    above: {control_room: 0.15, credit_committee: 0.25, it: 0.6}
+  sectors: [tmt, healthcare, energy, industrials, fig, consumer]
+  seniority_shares: {analyst: 0.35, associate: 0.3, vp: 0.2, md: 0.15}
+  work_degree_median: 30                # median work ties per person (scale; shape from Enron fit)
+  tie_mixing: {same_desk: 0.5, same_side: 0.3, anywhere: 0.2}
+  same_sector_boost: 3.0                # private/public staff prefer same-sector colleagues
+  contacts_per_person: [5, 40]          # personal outside contacts, uniform range
+  finance_contact_share: 0.3            # share of friends at other banks/funds
+  same_sector_finance_share: 0.6        # finance contacts covering the person's own sector (confounder)
+  personal_rate_median: 0.05            # personal pair messages/day if ALL went via work email
+  personal_on_work_email_share: 0.3     # B4: sweep toward 0 in Exp 1
+
+background:
+  rate_scale: 1.0                       # x Enron owners' median daily internal volume (work ties)
+  reply_prob: 0.6                       # an offspring message flips the sender (a reply)
+  monthly_profile: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.95, 0.8, 1.0, 1.0, 1.0, 0.75]
+  cc_kind_probs: {cc: 0.7, to: 0.28, bcc: 0.02}   # kind of extra recipients after the first
+
+deals:
+  per_year: 150                         # D3
+  sector_weights: null                  # null = uniform
+  desk_weights: {mna: 0.45, ecm: 0.2, dcm: 0.2, levfin: 0.15}
+  team_size: [4, 10]                    # D3
+  same_desk_share: 0.7                  # team drawn from the deal's desk; rest other private desks
+  junior_join_delay_days: [0, 7]
+  max_concurrent: 4                     # live deals per banker
+  phase_days:                           # lognormal medians, sigma 0.4
+    mandate: 21
+    diligence: 45
+    signing_to_announce: 3
+  drop_probability: 0.3                 # dropped during diligence
+  public_crossings_mean: 1.5            # Poisson; research/sales same-sector, mid-diligence
+  committee_crossings: [2, 3]           # DCM/levfin deals only, near signing
+  working_group_size: {client: [2, 4], counsel: [2, 3]}
+  team_pair_rate: 0.3                   # deal-work messages/day per team pair
+  wg_pair_rate: 0.15                    # team <-> working group
+  crossed_pair_rate: 0.05               # wall-crossed staff <-> team
+
+workload:
+  mean_drop: 0.2                        # B5: mean fractional fall in non-deal email while exposed
+  spread: 0.1                           # B5: per-person-per-deal spread
+  seniority_gradient: 0.5               # misspecification: drop x (1 + g) for analysts ... (1 - g) for MDs
+
+content:
+  real_target_name_share: 0.05          # A4: Milestone 4
+  rewording: none                       # A4: none | template | llm (Milestone 4)
+
+tippers:
+  share_of_insiders: 0.02               # share of private-side staff
+  tippees_per_tipper: [1, 2]            # B1
+  p_tip: 0.5                            # B2
+  rho: 2.0                              # B3: >1 lights up, <1 goes dark
+  effect_form: multiplicative           # multiplicative (rate x rho) | burst (misspecified)
+  burst_clusters: 3                     # burst form: extra message clusters in the first 14 days
+  behaviours: [light_up]                # v0: light_up only; later go_dark, direct_leak, relay
+  # Ahern (2017) tippee mix; categories overlap so they are normalised at sample time.
+  tippee_mix: {family: 0.226, friend: 0.351, business: 0.347}
+
+lookalikes:
+  enabled: false                        # B6: Milestone 3
+
+records:
+  crossing_time_resolution: hour        # A2: hour | day
+  log_delay_days: 0                     # A2: mean of exponential logging delay
+  working_group_missing_share: 0.0      # A3
+
+part1:
+  alpha: 0.5                            # smoothing constant in the log-ratio
+  control: teammates                    # teammates | same_desk | sector_matched
+  small_team_max: 3                     # teams <= this fall back to same-desk controls
+  permutation:
+    n_perm: 999                         # B
+    match_season: false                 # C1 fallback
+
+fdr:
+  method: bh                            # C3: bh | by
+  q: 0.1
+
+eval:
+  daily_alert_budget: 5                 # C2: report at a fixed alert budget as well as FDR
+
+realism:
+  ks_max: 0.2                           # gate 1 threshold on KS statistics (shape, median-normalised)
+  deals_per_banker_year: [2, 12]        # gate 2 plausible range (mean over private-side bankers)

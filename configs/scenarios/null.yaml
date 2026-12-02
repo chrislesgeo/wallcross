@@ -1,0 +1,4 @@
+# Exp 4 null calibration: no tippers.
+extends: ../default.yaml
+tippers:
+  share_of_insiders: 0.0
